@@ -1,0 +1,87 @@
+// ABI v0.1 — Prism device plugin contract (WASM driver for a low-level instrument).
+//
+// A plugin is a driver for an instrument with a text protocol on a COM port
+// (PAMAS S40, adixen, etc.). The host opens and closes the port according to
+// the device configuration (`[device.serial]`); the plugin receives a ready
+// byte channel through imports — it cannot choose another port, open a file or
+// open a socket. The only outbound channels are the diagnostic `host.log` and
+// the tag updates returned from `poll` (the host validates them and publishes
+// them to the registry/MQTT/OPC UA/alarms).
+//
+// Compatibility: the package major version changes on breaking signature
+// changes, the minor on compatible additions; the host checks get-info().abi
+// exactly.
+
+package prism:device@0.1.0;
+
+interface types {
+    /// Quality of a tag value.
+    enum quality { good, uncertain, bad }
+
+    /// Update of a device tag value.
+    record tag-update {
+        /// Short tag name without the device name (as in the configuration).
+        tag: string,
+        /// Numeric value (for string tags — a projection, if available).
+        value: f64,
+        /// Text value for tags with `data_type = "string"`.
+        text: option<string>,
+        /// Source time (unix, ms); none — the host substitutes the receive time.
+        timestamp-ms: option<u64>,
+        /// Value quality.
+        quality: quality,
+    }
+
+    record plugin-info {
+        name: string,
+        version: string,
+        /// ABI version implemented by the plugin ("0.1").
+        abi: string,
+    }
+}
+
+interface host {
+    enum level { debug, info, warn, error }
+
+    /// Diagnostic log (the only free side effect).
+    log: func(level: level, message: string);
+
+    /// Host time (unix), ms.
+    now-ms: func() -> u64;
+
+    /// Sleep; the host caps the duration of one call.
+    sleep-ms: func(ms: u32);
+
+    /// Write bytes to the port opened by the host.
+    serial-write: func(bytes: list<u8>) -> result<_, string>;
+
+    /// Read up to a delimiter (included in the result) or until a timeout.
+    /// `Ok(None)` — timeout (the instrument is silent), `Err` — line error.
+    serial-read-until: func(delim: u8, timeout-ms: u32) -> result<option<list<u8>>, string>;
+
+    /// Number of bytes available in the port input buffer (without waiting).
+    serial-available: func() -> result<u32, string>;
+
+    /// Clear the port input buffer.
+    serial-clear-input: func() -> result<_, string>;
+}
+
+interface device {
+    use types.{plugin-info, tag-update};
+
+    /// Plugin passport; the host calls it before configure.
+    get-info: func() -> plugin-info;
+
+    /// Instance configuration: free-form JSON from `[device.wasm].options`.
+    configure: func(config: string) -> result<_, string>;
+
+    /// Driver poll: exchange with the instrument. An empty list means no new
+    /// data; an error moves the device to reconnect (the `[device.reconnect]`
+    /// policy).
+    poll: func() -> result<list<tag-update>, string>;
+}
+
+world device-plugin {
+    import host;
+    export device;
+}

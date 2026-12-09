@@ -1,0 +1,18 @@
+[package]
+name = "ml-plugin-example"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+ml-sdk = { path = "../../../experimental/ml-sdk" }
+
+# The plugin is WASM-only: Tract (pure-Rust ONNX inference) stays inside the
+# guest, so the reference build never links a native inference runtime.
+[target.'cfg(target_family = "wasm")'.dependencies]
+tract-onnx = { version = "0.23", default-features = false }
+serde_json = "1"
+serde = { version = "1", features = ["derive"] }

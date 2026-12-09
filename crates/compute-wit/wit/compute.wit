@@ -1,0 +1,161 @@
+// ABI v0.2 — contract for a universal Prism compute WASM plugin.
+//
+// A plugin is a sandbox (wasmtime, Component Model) for pure math: filters,
+// observers, FFT, soft sensors, MPC, etc. It has no access to tags, network,
+// files or clocks: the host reads tags, sends values in tick frames and writes
+// outputs. The only import is host.log.
+//
+// A "block" is a computation instance with its own state and schedule; one
+// component owns 0..N blocks.
+//
+// v0.2 adds:
+//  - events in result-frame — typed events (alarms/diagnostics), bound to tags
+//    by the host configuration;
+//  - command — universal commands: a named value from an operator/SCADA/MPC
+//    (the host configuration defines the sources).
+//
+// Compatibility: the package major version changes on breaking signature
+// changes, the minor on compatible additions; the host checks get-info().abi
+// exactly.
+
+package prism:compute@0.2.0;
+
+interface types {
+    /// Quality of an input value.
+    enum quality { good, uncertain, bad }
+
+    /// Named numeric parameter (static or runtime override).
+    record param { name: string, value: f64 }
+
+    /// Input channel of the current tick.
+    record channel-value {
+        value: f64,
+        quality: quality,
+        timestamp-ms: u64,
+    }
+
+    /// Block specification created by the host from configuration.
+    record block-spec {
+        /// Dense identifier 0..N-1 assigned by the host.
+        block-id: u32,
+        name: string,
+        /// Free-form plugin configuration (usually JSON); none — not set.
+        config: option<string>,
+        /// Static parameters from the configuration.
+        params: list<param>,
+        /// Expected number of inputs (0 — the plugin does not check).
+        inputs: u32,
+        /// Expected number of outputs (0 — the plugin does not check).
+        outputs: u32,
+    }
+
+    /// Block input for the current tick.
+    record tick-frame {
+        block-id: u32,
+        /// Monotonic host time, ms.
+        now-ms: u64,
+        /// Actual period since the previous tick, ms.
+        dt-ms: u32,
+        /// Input values in configuration binding order.
+        inputs: list<channel-value>,
+        /// Effective parameters (static values + tag overrides).
+        params: list<param>,
+    }
+
+    /// Block event: an alarm/diagnostic that the host binds to a tag.
+    ///
+    /// `active` is a level, not a pulse: the plugin must send the event on
+    /// every tick while it is active, and once with `active = false` when it
+    /// clears. The host keeps the state and raises/clears the alarm on
+    /// transitions.
+    record block-event {
+        /// Event code matched against the host configuration.
+        code: string,
+        /// Current event state.
+        active: bool,
+        /// Value substituted into the alarm message.
+        value: f64,
+    }
+
+    /// Block result for one tick.
+    record result-frame {
+        block-id: u32,
+        /// Output values in binding order.
+        outputs: list<f64>,
+        /// true — the host does not write outputs on this tick.
+        skip-write: bool,
+        /// Diagnostic message (none — no message).
+        message: option<string>,
+        /// Active block events (levels, not pulses).
+        events: list<block-event>,
+    }
+
+    /// Universal command to a block: a name plus an optional value.
+    ///
+    /// The host configuration defines the command sources (MQTT/SCADA, MPC,
+    /// tags); the plugin interprets the names itself (for example, `enable`,
+    /// `set-manual`).
+    record block-command {
+        name: string,
+        value: option<f64>,
+    }
+
+    record plugin-info {
+        name: string,
+        version: string,
+        /// ABI version implemented by the plugin ("0.2").
+        /// A separately licensed product may return "0.2.1": the interface is
+        /// the same, but older hosts (exact "0.2") reject the artifact while
+        /// current hosts accept both values.
+        abi: string,
+        /// Maximum blocks per instance (0 = unlimited).
+        max-blocks: u32,
+    }
+
+    record config-error {
+        block-id: option<u32>,
+        message: string,
+    }
+}
+
+interface host {
+    enum level { debug, info, warn, error }
+    /// The only side effect a plugin is allowed: a diagnostic log.
+    log: func(level: level, message: string);
+}
+
+interface compute {
+    use types.{
+        plugin-info, block-spec, config-error, tick-frame, result-frame, block-command,
+    };
+
+    /// Plugin passport; the host calls it before configure.
+    get-info: func() -> plugin-info;
+
+    /// Initial configuration: create blocks. An error rejects the whole set.
+    configure: func(specs: list<block-spec>) -> result<_, config-error>;
+
+    /// Apply changed configuration without stopping.
+    /// Returns a list of errors; an empty list means everything was applied.
+    apply-config: func(specs: list<block-spec>) -> list<config-error>;
+
+    /// Remove blocks (after a successful apply-config).
+    remove-blocks: func(ids: list<u32>);
+
+    /// Batch tick: all blocks of the instance in one call.
+    tick: func(frames: list<tick-frame>) -> list<result-frame>;
+
+    /// Command to a block; the result is visible on the next tick.
+    command: func(block-id: u32, cmd: block-command);
+
+    /// Snapshot of the block's internal state (for hot reload).
+    snapshot: func(block-id: u32) -> option<list<f64>>;
+
+    /// Restore state; false — the snapshot is incompatible.
+    restore: func(block-id: u32, state: list<f64>) -> bool;
+}
+
+world compute-plugin {
+    import host;
+    export compute;
+}

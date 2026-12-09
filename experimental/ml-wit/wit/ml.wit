@@ -1,0 +1,77 @@
+// ABI v0.1 — Prism ML plugin contract.
+//
+// An ML plugin is a sandbox (wasmtime, Component Model) for inference:
+// ONNX models (Tract, pure Rust inside Wasm), predictive analytics,
+// anomaly detection, visual inspection. The plugin has NO access to tags,
+// files, network or clocks: the host assembles the feature vector from the
+// registry, passes it in a single `infer` call and writes the results into
+// tags.
+//
+// The contract intentionally differs from `prism:compute` (doc 16):
+//  - no blocks/schedules — the schedule is owned by the host (`config/03_wasm/ml/`);
+//  - no tag reads/writes — only `infer`, so there is no reentrancy;
+//  - the model is a separate artifact: the host reads the file and passes the
+//    bytes to `load-model` (bytes = none — the model is embedded in the plugin).
+//
+// Compatibility: the package major version changes on breaking signature
+// changes, the minor on compatible additions; the host checks
+// get-info().abi exactly.
+
+package prism:ml@0.1.0;
+
+interface types {
+    /// Plugin passport; the host calls it before load-model.
+    record plugin-info {
+        name: string,
+        version: string,
+        /// ABI version the plugin implements ("0.1").
+        abi: string,
+    }
+
+    /// Description of the loaded model.
+    ///
+    /// `input-size`/`output-size` — the expected vector sizes; the host checks
+    /// them and uses them to validate the feature/output configuration.
+    /// `0` — the plugin does not report the size (the host does not check).
+    record model-info {
+        input-size: u32,
+        output-size: u32,
+        /// Free-form description (model name, version, training metrics).
+        details: option<string>,
+    }
+}
+
+interface host {
+    enum level { debug, info, warn, error }
+
+    /// The only side effect a plugin is allowed: a diagnostic log.
+    log: func(level: level, message: string);
+}
+
+interface ml {
+    use types.{plugin-info, model-info};
+
+    /// Plugin passport; the host calls it before `load-model`.
+    get-info: func() -> plugin-info;
+
+    /// Load or replace the model (hot swap without a restart).
+    ///
+    /// `bytes` — the model artifact (usually ONNX); none — the model is embedded
+    /// in the plugin (Tract compilation at build time).
+    /// `config` — free-form instance configuration from `[plugin].model_config`.
+    /// The plugin must only replace the model on a successful load:
+    /// on error the old model stays operational.
+    load-model: func(
+        bytes: option<list<u8>>,
+        config: option<string>,
+    ) -> result<model-info, string>;
+
+    /// One inference call: features -> outputs. An error means the result is not
+    /// ready (the host counts it in metrics and does not write outputs to tags).
+    infer: func(features: list<f32>) -> result<list<f32>, string>;
+}
+
+world ml-plugin {
+    import host;
+    export ml;
+}

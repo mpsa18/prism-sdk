@@ -1,0 +1,43 @@
+// ABI v0.1 — Prism report WASM plugin contract.
+//
+// A plugin is a pure renderer: the host reads tags according to the declarative
+// configuration, assembles a document (JSON) and passes it to `render`. The
+// plugin returns the file bytes (XLSX); the host writes them to disk. The plugin
+// therefore has no access to tags or the filesystem — the only side effect is
+// `host.log`.
+//
+// Compatibility: the package major version changes on breaking signature
+// changes, the minor on compatible additions; the host checks get-info().abi
+// exactly.
+
+package prism:report@0.1.0;
+
+interface types {
+    record plugin-info {
+        name: string,
+        version: string,
+        /// ABI version implemented by the plugin ("0.1").
+        abi: string,
+    }
+}
+
+interface host {
+    enum level { debug, info, warn, error }
+    /// The only side effect a plugin is allowed: a diagnostic log.
+    log: func(level: level, message: string);
+}
+
+interface report {
+    use types.{plugin-info};
+
+    /// Plugin passport; the host calls it before render.
+    get-info: func() -> plugin-info;
+
+    /// Render the report document (JSON model) into XLSX bytes.
+    render: func(document: string) -> result<list<u8>, string>;
+}
+
+world report-plugin {
+    import host;
+    export report;
+}

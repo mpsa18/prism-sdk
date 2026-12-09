@@ -1,0 +1,19 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/compute-sdk",
+    "crates/device-sdk",
+    "crates/report-sdk",
+    "experimental/ml-sdk",
+    "examples/compute-passthrough",
+    "examples/device-counter",
+    "examples/report-xlsx",
+    "examples/experimental/ml-anomaly",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+
+[workspace.dependencies]
+wit-bindgen = "0.62"

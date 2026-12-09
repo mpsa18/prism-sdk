@@ -1,0 +1,11 @@
+[package]
+name = "device-counter"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+device-sdk = { path = "../../crates/device-sdk" }
